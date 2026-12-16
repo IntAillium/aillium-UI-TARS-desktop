@@ -9,6 +9,23 @@ import {
 import { ChatCompletionContentPart, AgentModel } from '@tarko/agent-interface';
 import { AgentServerVersionInfo } from '@agent-tars/interface';
 import { API_BASE_URL } from '@/config/web-ui-config';
+import { getAuthHeaders } from './authToken';
+
+/**
+ * Single place the access token is attached, so no call site has to remember.
+ * A loopback server requires none and this stays a plain fetch.
+ */
+function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const authHeaders = getAuthHeaders();
+  if (Object.keys(authHeaders).length === 0) {
+    return fetch(input, init);
+  }
+
+  return fetch(input, {
+    ...init,
+    headers: { ...authHeaders, ...(init.headers as Record<string, string> | undefined) },
+  });
+}
 
 /**
  * Workspace item interface for contextual selector
@@ -32,13 +49,95 @@ export interface WorkspaceItem {
  * - Workspace file search
  */
 class ApiService {
+  private csrfToken: string | null = null;
+  private csrfTokenPromise: Promise<string> | null = null;
+
+  /**
+   * Fetch a CSRF token from the server.
+   * Caches the token and deduplicates concurrent requests.
+   */
+  private async fetchCsrfToken(): Promise<string> {
+    if (this.csrfToken) {
+      return this.csrfToken;
+    }
+
+    // Deduplicate concurrent token fetches
+    if (this.csrfTokenPromise) {
+      return this.csrfTokenPromise;
+    }
+
+    this.csrfTokenPromise = (async () => {
+      try {
+        const response = await apiFetch(`${API_BASE_URL}/api/v1/csrf-token`, {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Failed to fetch CSRF token: ${response.statusText}`);
+        }
+
+        const { token } = await response.json();
+        this.csrfToken = token;
+        return token;
+      } catch (error) {
+        console.error('Error fetching CSRF token:', error);
+        throw error;
+      } finally {
+        this.csrfTokenPromise = null;
+      }
+    })();
+
+    return this.csrfTokenPromise;
+  }
+
+  /**
+   * Get headers for mutation requests (POST/PUT/DELETE) that include CSRF token.
+   */
+  private async getMutationHeaders(): Promise<Record<string, string>> {
+    try {
+      const token = await this.fetchCsrfToken();
+      return {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': token,
+      };
+    } catch {
+      // Fall back to headers without CSRF token if fetch fails
+      return { 'Content-Type': 'application/json' };
+    }
+  }
+
+  /**
+   * Perform a mutation fetch with CSRF token. Retries once on 403 (token expired).
+   */
+  private async mutationFetch(url: string, init: RequestInit): Promise<Response> {
+    const headers = await this.getMutationHeaders();
+    const response = await apiFetch(url, {
+      ...init,
+      headers: { ...headers, ...(init.headers as Record<string, string>) },
+    });
+
+    // If 403, try refreshing the CSRF token and retry once
+    if (response.status === 403) {
+      this.csrfToken = null;
+      const freshHeaders = await this.getMutationHeaders();
+      return apiFetch(url, {
+        ...init,
+        headers: { ...freshHeaders, ...(init.headers as Record<string, string>) },
+      });
+    }
+
+    return response;
+  }
+
   /**
    * Check server health status
    */
   async checkServerHealth(): Promise<boolean> {
     try {
       // Use API health endpoint
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.HEALTH}`, {
+      const response = await apiFetch(`${API_BASE_URL}${API_ENDPOINTS.HEALTH}`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(3000),
@@ -59,9 +158,8 @@ class ApiService {
     agentOptions?: Record<string, any>,
   ): Promise<{ session: SessionInfo; events: AgentEventStream.Event[] }> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.CREATE_SESSION}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.CREATE_SESSION}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ runtimeSettings, agentOptions }),
       });
 
@@ -82,7 +180,7 @@ class ApiService {
    */
   async getSessions(): Promise<SessionInfo[]> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.SESSIONS}`, {
+      const response = await apiFetch(`${API_BASE_URL}${API_ENDPOINTS.SESSIONS}`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
       });
@@ -104,7 +202,7 @@ class ApiService {
    */
   async getSessionDetails(sessionId: string): Promise<SessionInfo> {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}${API_ENDPOINTS.SESSION_DETAILS}?sessionId=${sessionId}`,
         {
           method: 'GET',
@@ -131,7 +229,7 @@ class ApiService {
    */
   async getSessionEvents(sessionId: string): Promise<AgentEventStream.Event[]> {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}${API_ENDPOINTS.SESSION_EVENTS}?sessionId=${sessionId}`,
         {
           method: 'GET',
@@ -157,7 +255,7 @@ class ApiService {
    */
   async getSessionStatus(sessionId: string): Promise<{ isProcessing: boolean; state: string }> {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE_URL}${API_ENDPOINTS.SESSION_STATUS}?sessionId=${sessionId}`,
         {
           method: 'GET',
@@ -183,9 +281,8 @@ class ApiService {
    */
   async updateSessionInfo(sessionId: string, updates: Partial<SessionInfo>): Promise<SessionInfo> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.UPDATE_SESSION}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.UPDATE_SESSION}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, ...updates }),
       });
 
@@ -206,9 +303,8 @@ class ApiService {
    */
   async deleteSession(sessionId: string): Promise<boolean> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.DELETE_SESSION}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.DELETE_SESSION}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId }),
       });
 
@@ -233,9 +329,8 @@ class ApiService {
     onEvent: (event: AgentEventStream.Event) => void,
   ): Promise<void> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.QUERY_STREAM}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.QUERY_STREAM}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, query }),
       });
 
@@ -286,9 +381,8 @@ class ApiService {
    */
   async sendQuery(sessionId: string, query: string | ChatCompletionContentPart[]): Promise<string> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.QUERY}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.QUERY}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, query }),
       });
 
@@ -309,9 +403,8 @@ class ApiService {
    */
   async abortQuery(sessionId: string): Promise<boolean> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.ABORT}`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}${API_ENDPOINTS.ABORT}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId }),
       });
 
@@ -332,11 +425,13 @@ class ApiService {
    */
   async generateSummary(sessionId: string, messages: any[]): Promise<string> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.GENERATE_SUMMARY}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, messages }),
-      });
+      const response = await this.mutationFetch(
+        `${API_BASE_URL}${API_ENDPOINTS.GENERATE_SUMMARY}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ sessionId, messages }),
+        },
+      );
 
       if (!response.ok) {
         throw new Error(`Failed to generate summary: ${response.statusText}`);
@@ -362,7 +457,7 @@ class ApiService {
 
     // Fallback to API request for normal mode
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.VERSION}`, {
+      const response = await apiFetch(`${API_BASE_URL}${API_ENDPOINTS.VERSION}`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(3000),
@@ -392,7 +487,7 @@ class ApiService {
    */
   async getAgentOptions(): Promise<SanitizedAgentOptions> {
     try {
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.AGENT_OPTIONS}`, {
+      const response = await apiFetch(`${API_BASE_URL}${API_ENDPOINTS.AGENT_OPTIONS}`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(3000),
@@ -441,11 +536,14 @@ class ApiService {
         ...(type && { type }),
       });
 
-      const response = await fetch(`${API_BASE_URL}${API_ENDPOINTS.WORKSPACE_SEARCH}?${params}`, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(3000),
-      });
+      const response = await apiFetch(
+        `${API_BASE_URL}${API_ENDPOINTS.WORKSPACE_SEARCH}?${params}`,
+        {
+          method: 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(3000),
+        },
+      );
 
       if (!response.ok) {
         throw new Error(`Failed to search workspace items: ${response.statusText}`);
@@ -469,11 +567,10 @@ class ApiService {
     Array<{ path: string; exists: boolean; type?: 'file' | 'directory'; error?: string }>
   > {
     try {
-      const response = await fetch(
+      const response = await this.mutationFetch(
         `${API_BASE_URL}${API_ENDPOINTS.WORKSPACE_VALIDATE}?sessionId=${sessionId}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paths }),
           signal: AbortSignal.timeout(3000),
         },
@@ -493,7 +590,7 @@ class ApiService {
 
   async getAvailableModels(): Promise<{ models: AgentModel[] }> {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/models`, {
+      const response = await apiFetch(`${API_BASE_URL}/api/v1/models`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(3000),
@@ -515,9 +612,8 @@ class ApiService {
     model: AgentModel,
   ): Promise<{ success: boolean; sessionInfo?: SessionInfo }> {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/sessions/model`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}/api/v1/sessions/model`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, model }),
       });
 
@@ -546,7 +642,7 @@ class ApiService {
         ? `${API_BASE_URL}/api/v1/runtime-settings?sessionId=${sessionId}`
         : `${API_BASE_URL}/api/v1/runtime-settings`;
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(3000),
@@ -568,9 +664,8 @@ class ApiService {
     runtimeSettings: Record<string, any>,
   ): Promise<{ success: boolean; sessionInfo?: SessionInfo }> {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/runtime-settings`, {
+      const response = await this.mutationFetch(`${API_BASE_URL}/api/v1/runtime-settings`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sessionId, runtimeSettings }),
       });
 
