@@ -152,7 +152,14 @@ console.log('ignorePattern', ignorePattern);
 
 const config: ForgeConfig = {
   packagerConfig: {
-    name: 'UI TARS',
+    name: 'Aillium',
+    appBundleId: 'com.intaillium.aillium',
+    appCategoryType: 'public.app-category.productivity',
+    extendInfo: {
+      NSMicrophoneUsageDescription:
+        'Aillium uses the microphone for meetings and talking to Aillium.',
+      NSCameraUsageDescription: 'Aillium uses the camera for video meetings.',
+    },
     icon: 'resources/icon',
     extraResource: ['./resources/app-update.yml'],
     asar: {
@@ -166,7 +173,7 @@ const config: ForgeConfig = {
         ? noopAfterCopy
         : setLanguages([...keepLanguages.values()]),
     ],
-    executableName: 'UI-TARS',
+    executableName: 'Aillium',
     ...(enableOsxSign
       ? {
           osxSign: {
@@ -188,7 +195,7 @@ const config: ForgeConfig = {
     {
       name: '@electron-forge/publisher-github',
       config: {
-        repository: { owner: 'bytedance', name: 'ui-tars-desktop' },
+        repository: { owner: 'IntAillium', name: 'aillium-UI-TARS-desktop' },
         draft: true,
         force: true,
         generateReleaseNotes: true,
@@ -199,7 +206,7 @@ const config: ForgeConfig = {
     new MakerZIP({}, ['darwin']),
     new MakerSquirrel({
       // CamelCase version without spaces
-      name: 'UiTars',
+      name: 'Aillium',
       setupIcon: 'resources/icon.ico',
     }),
     // https://github.com/electron/forge/issues/3712

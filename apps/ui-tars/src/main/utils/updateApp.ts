@@ -9,6 +9,10 @@ import { CustomGitHubProvider } from '@main/electron-updater/GitHubProvider';
 import { env } from 'node:process';
 import { REPO_OWNER, REPO_NAME } from '@main/shared/constants';
 
+// Unsigned Aillium builds can't update themselves on macOS, so updates stay
+// off until signed releases exist (set AILLIUM_UPDATES_ENABLED=1 then).
+const updatesEnabled = process.env.AILLIUM_UPDATES_ENABLED === '1';
+
 export class AppUpdater {
   autoUpdater: ElectronAppUpdater = autoUpdater;
 
@@ -76,7 +80,7 @@ export class AppUpdater {
 
     this.autoUpdater = autoUpdater;
 
-    if (app.isPackaged) {
+    if (app.isPackaged && updatesEnabled) {
       // Only check for updates in the packaged version!
       this.autoUpdater.checkForUpdatesAndNotify();
       // }
@@ -84,6 +88,9 @@ export class AppUpdater {
   }
 
   async checkForUpdatesDetail() {
+    if (!updatesEnabled) {
+      return { currentVersion: app.getVersion(), updateInfo: null };
+    }
     if (env.isWindows && 'PORTABLE_EXECUTABLE_DIR' in process.env) {
       return {
         currentVersion: app.getVersion(),
@@ -116,6 +123,14 @@ export class AppUpdater {
 
   // Function to manually check for updates
   checkForUpdates() {
+    if (!updatesEnabled) {
+      void dialog.showMessageBox({
+        type: 'info',
+        title: 'Aillium updates',
+        message: 'This is a test build. New builds are installed by hand until signed releases are ready.',
+      });
+      return;
+    }
     autoUpdater.checkForUpdates();
 
     // Listen for update check start

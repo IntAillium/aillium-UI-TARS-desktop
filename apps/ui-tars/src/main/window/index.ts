@@ -24,9 +24,12 @@ export function show() {
   }
 }
 
-export function createMainWindow() {
+export function createMainWindow({
+  showInBackground = false,
+}: { showInBackground?: boolean } = {}) {
   mainWindow = createWindow({
     routerPath: '/',
+    showInBackground,
     width: 1200,
     height: 700,
     alwaysOnTop: false,

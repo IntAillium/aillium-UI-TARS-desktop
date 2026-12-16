@@ -1,0 +1,59 @@
+name: Aillium Mac build (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/project-thread-mf6o32'
+    paths:
+      - 'apps/ui-tars/**'
+      - 'packages/**'
+      - '.github/workflows/aillium-mac-build.yml'
+
+env:
+  CI: true
+  NODE_OPTIONS: --max-old-space-size=8192
+  HUSKY: 0
+
+permissions:
+  contents: read
+
+jobs:
+  build_mac_arm64:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - name: Install pnpm
+        run: npm install -g pnpm@9
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238  # v6.2.0
+        with:
+          node-version: 20
+          cache: 'pnpm'
+      - name: Install Python setuptools
+        run: brew install python-setuptools
+      - name: Install appdmg
+        run: npm install -g appdmg
+      - name: Install dependencies
+        run: pnpm install
+      - name: Unit tests (Aillium window)
+        run: cd apps/ui-tars && pnpm vitest run src/main/aillium
+      - name: Build and package (Apple Silicon)
+        run: |
+          cd apps/ui-tars
+          npm run build:dist
+          npx electron-forge package --arch=arm64 --platform=darwin
+      - name: Ad-hoc sign (no Apple Developer account yet)
+        run: |
+          APP=$(find apps/ui-tars/out -maxdepth 2 -name "Aillium.app" | head -1)
+          codesign --force --deep --sign - --entitlements apps/ui-tars/build/entitlements.mac.plist "$APP"
+          codesign --verify --deep --verbose "$APP"
+      - name: Make DMG and ZIP from the signed app
+        run: cd apps/ui-tars && npx electron-forge make --skip-package --arch=arm64 --platform=darwin
+      - name: Upload build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0
+        with:
+          name: Aillium-mac-arm64-${{ github.sha }}
+          path: |
+            apps/ui-tars/out/make/**/*.dmg
+            apps/ui-tars/out/make/**/*.zip
+          retention-days: 14

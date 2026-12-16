@@ -31,6 +31,7 @@ import { sanitizeState } from './utils/sanitizeState';
 import { windowManager } from './services/windowManager';
 import { checkBrowserAvailability } from './services/browserCheck';
 import { startDesktopRpcBridge } from './services/desktopRpcBridge';
+import { createAilliumWindow } from './aillium/osWindow';
 
 const { isProd } = env;
 
@@ -97,7 +98,10 @@ const initializeApp = async () => {
   await UTIOService.getInstance().appLaunched();
 
   logger.info('createMainWindow');
-  let mainWindow = createMainWindow();
+  // The desktop-control window stays hidden; it hosts the agent runtime and
+  // its settings. The visible app is the Aillium (AilliumOS) window.
+  let mainWindow = createMainWindow({ showInBackground: true });
+  createAilliumWindow();
 
   session.defaultSession.setDisplayMediaRequestHandler(
     (_request, callback) => {
@@ -140,13 +144,9 @@ const initializeApp = async () => {
   app.on('activate', () => {
     logger.info('app activate');
     if (!mainWindow || mainWindow.isDestroyed()) {
-      mainWindow = createMainWindow();
-    } else {
-      if (!mainWindow.isVisible()) {
-        mainWindow.show();
-      }
-      mainWindow.focus();
+      mainWindow = createMainWindow({ showInBackground: true });
     }
+    createAilliumWindow();
   });
 
   logger.info('initializeApp end');
@@ -220,7 +220,7 @@ app.on('window-all-closed', () => {
 app
   .whenReady()
   .then(async () => {
-    electronApp.setAppUserModelId('com.electron');
+    electronApp.setAppUserModelId('com.intaillium.aillium');
 
     // Default open or close DevTools by F12 in development
     // and ignore CommandOrControl + R in production.

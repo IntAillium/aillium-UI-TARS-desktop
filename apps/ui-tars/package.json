@@ -1,10 +1,11 @@
 {
   "name": "ui-tars-desktop",
+  "productName": "Aillium",
   "version": "0.2.4",
   "private": true,
   "main": "./dist/main/main.js",
   "packageManager": "pnpm@9.10.0",
-  "description": "A GUI Agent application based on UI-TARS(Vision-Lanuage Model) that allows you to control your computer using natural language.",
+  "description": "Aillium for Mac: AilliumOS with native device support (based on UI-TARS Desktop).",
   "author": "ByteDance",
   "scripts": {
     "format": "prettier --write .",

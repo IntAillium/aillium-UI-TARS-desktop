@@ -9,6 +9,7 @@ import { StatusEnum } from '@ui-tars/shared/types';
 
 import { exportLogs } from '@main/logger';
 import { showWindow } from '@main/window';
+import { createAilliumWindow } from '@main/aillium/osWindow';
 
 import { store } from './store/create';
 import { server } from '@main/ipcRoutes';
@@ -60,7 +61,13 @@ export async function createTray() {
       // 非运行状态时显示右键菜单，移除点击事件监听
       const contextMenu = Menu.buildFromTemplate([
         {
-          label: 'Show',
+          label: 'Open Aillium',
+          click: () => {
+            createAilliumWindow();
+          },
+        },
+        {
+          label: 'Desktop control',
           click: () => {
             showWindow();
           },
